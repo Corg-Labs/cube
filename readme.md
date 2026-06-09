@@ -1,163 +1,260 @@
-# Spinning Cube
+# Spinning 3-D Cube in C
 
-Spinning 3D wireframe cube rendered as ASCII in C.
+A real-time 3‑D cube rendered with filled faces and white wireframe edges, tumbling under dual-axis rotation. Each face is a different colour. Rendered via SDL2 using the painter's algorithm for correct depth ordering.
 
-A small, self-contained demo written in **pure C** — no external libraries,
-just the standard library and POSIX. Part of the [Corg-Labs](https://github.com/Corg-Labs)
-collection of single-file C programs.
+Eight vertices, twelve edges, six faces — pure geometry, no GPU.
 
 ---
 
-## How It Works
+# Features
 
-1. Eight cube vertices are rotated around the X and Y axes each frame
-2. Points are projected to 2D with a simple perspective divide
-3. The twelve edges are rasterised with a linear line walk
-4. The frame buffer is redrawn in place using ANSI cursor-home
+- 8-vertex cube geometry with dual-axis rotation (Y then X)
+- Perspective projection with true 3‑D divide
+- Painter's algorithm: faces sorted by average Z, drawn back to front
+- Barycentric triangle rasterisation for solid face fill
+- White wireframe edges overlaid on filled faces
+- Six-face colour palette: red, blue, green, yellow, cyan, magenta
+- True 24‑bit color rendering via SDL2 framebuffer
+- 960 × 640 window
+- Keyboard and Ctrl-C quit handling
+- Written entirely in C
 
 ---
 
-## Tutorial
+# How It Works
 
-A walkthrough of how the rendering pipeline works, from raw geometry to pixels on
-the terminal, using the actual source code in `cube.c`.
+Every frame, the eight cube vertices are rotated around the Y axis, then the X axis at 0.7× speed to produce a tumbling motion. Each vertex is projected to 2‑D via perspective divide. The six faces are sorted by their average rotated Z (painter's algorithm) and drawn back-to-front as filled quads (split into two triangles). White edges are then drawn over the faces for a clean wireframe finish.
 
-### 1. Defining the Cube Geometry
+---
 
-The cube is represented as eight vertices in 3D space and twelve edges that
-connect them. Vertices sit at every combination of ±1 on the three axes, forming
-a unit cube centred at the origin:
+# Tutorial / 3-D Pipeline
+
+## 1. Cube Geometry
+
+Eight vertices at ±1 on each axis, centred at the origin:
 
 ```c
 double v[8][3] = {
-    {-1,-1,-1},{1,-1,-1},{1,1,-1},{-1,1,-1},
-    {-1,-1, 1},{1,-1, 1},{1,1, 1},{-1,1, 1}};
-int e[12][2] = {{0,1},{1,2},{2,3},{3,0},{4,5},{5,6},{6,7},{7,4},{0,4},{1,5},{2,6},{3,7}};
+    {-1,-1,-1}, { 1,-1,-1}, { 1, 1,-1}, {-1, 1,-1},
+    {-1,-1, 1}, { 1,-1, 1}, { 1, 1, 1}, {-1, 1, 1},
+};
 ```
 
-Each element of `e` names two vertex indices. The first four edges form the back
-face, the next four the front face, and the final four are the connecting pillars.
-
-### 2. Rotating the Vertices Each Frame
-
-On every frame the angle accumulator `a` is incremented by `0.05` radians. Every
-vertex is rotated around the Y axis first, then around the X axis at `0.7×` the
-speed to produce a visually interesting tumble:
+Six faces, each defined by four vertex indices:
 
 ```c
-double xz =  x*cos(a) - z*sin(a);   /* rotate around Y */
-double zz =  x*sin(a) + z*cos(a);
-double yz =  y*cos(a*0.7) - zz*sin(a*0.7); /* rotate around X */
-zz        =  y*sin(a*0.7) + zz*cos(a*0.7);
+int faces[6][4] = {
+    {0,1,2,3},  /* back   (z = -1) */
+    {4,5,6,7},  /* front  (z = +1) */
+    {0,1,5,4},  /* bottom (y = -1) */
+    {2,3,7,6},  /* top    (y = +1) */
+    {1,2,6,5},  /* right  (x = +1) */
+    {0,3,7,4},  /* left   (x = -1) */
+};
 ```
 
-`xz`, `yz`, and `zz` are the rotated X, Y, and Z coordinates for that vertex and
-are used in the projection step that follows.
-
-### 3. Perspective Projection
-
-A simple perspective divide converts the rotated 3D coordinates into 2D screen
-coordinates. A virtual camera sits `d = 4.0` units along the Z axis. The further
-a point is from the camera, the smaller the scale factor `f`:
+Twelve edges connecting the vertices:
 
 ```c
-double d = 4.0;
-double f = d / (d + zz);
-p[i][0] = xz * f * 18.0;
-p[i][1] = yz * f * 18.0;
+int edges[12][2] = {
+    {0,1},{1,2},{2,3},{3,0},
+    {4,5},{5,6},{6,7},{7,4},
+    {0,4},{1,5},{2,6},{3,7},
+};
 ```
 
-The constant `18.0` stretches the projected coordinates to fill the 80×40
-character buffer. The result is stored in `p[i]`, a 2D array of projected vertex
-positions.
+---
 
-### 4. Rasterising Edges with a Linear Line Walk
+## 2. Dual-Axis Rotation
 
-With all eight vertices projected, every edge is drawn by walking linearly
-between the two projected endpoints. The number of steps equals the longer
-axis-aligned span so no pixel is skipped:
+Each frame the angle `a` increments by 0.05 radians. Every vertex is rotated around Y, then X:
 
 ```c
-static void line(double x0,double y0,double x1,double y1){
-    double dx = x1-x0, dy = y1-y0;
-    double steps = fmax(fabs(dx), fabs(dy));
-    if (steps < 1) steps = 1;
-    for (int i = 0; i <= steps; i++){
-        double t = i/steps;
-        plot(x0+dx*t, y0+dy*t);
+double xz =  x * cos(a) - z * sin(a);        /* rotate Y */
+double zz =  x * sin(a) + z * cos(a);
+double yz =  y * cos(a*0.7) - zz * sin(a*0.7); /* rotate X */
+zz         =  y * sin(a*0.7) + zz * cos(a*0.7);
+```
+
+The X-axis rotates at 0.7× the Y-axis speed, producing a non-repeating tumble.
+
+---
+
+## 3. Perspective Projection
+
+A virtual camera at Z = 4.0 looks at the origin. The perspective divide maps 3‑D to 2‑D:
+
+```c
+double f = 4.0 / (4.0 + zz);        /* perspective factor */
+p[i][0] = xz * f * FOV + WIN_W / 2;
+p[i][1] = yz * f * FOV + WIN_H / 2;
+```
+
+`FOV = 180` scales the projected coordinates to fill the window. Near points (small `zz`) are magnified; far points are compressed.
+
+---
+
+## 4. Painter's Algorithm (Z-Sorting)
+
+Faces are sorted by their average rotated Z coordinate, far to near:
+
+```c
+for (int i = 0; i < 6; i++) {
+    avg_z[i] = 0;
+    for (int j = 0; j < 4; j++)
+        avg_z[i] += rz[faces[i][j]];
+    avg_z[i] /= 4.0;
+}
+/* Simple bubble sort — 6 items, negligible cost */
+```
+
+Faces are drawn in sorted order so nearer faces correctly occlude farther ones.
+
+---
+
+## 5. Barycentric Triangle Fill
+
+Each quad face is split into two triangles `(v0,v1,v2)` and `(v0,v2,v3)`, then filled using barycentric coordinates:
+
+```c
+static void fill_tri(Uint32 *pixels, int x0, int y0,
+                     int x1, int y1, int x2, int y2, Uint32 color)
+{
+    /* compute bounding box */
+    for (each pixel in bounding box) {
+        double denom = 1.0 / ((y1-y2)*(x0-x2) + (x2-x1)*(y0-y2));
+        double w0 = ((y1-y2)*(x-x2) + (x2-x1)*(y-y2)) * denom;
+        double w1 = ((y2-y0)*(x-x2) + (x0-x2)*(y-y2)) * denom;
+        double w2 = 1.0 - w0 - w1;
+        if (w0 >= -ε && w1 >= -ε && w2 >= -ε)
+            row[x] = color;
     }
 }
 ```
 
-`plot` converts the floating-point screen coordinates to integer indices, offsets
-by half the buffer dimensions to place the origin at the centre, and writes `'#'`
-into the cell if it is in bounds:
+---
+
+## 6. Face and Edge Colours
+
+Six faces, six colours:
+
+| Face   | RGB          |
+|--------|--------------|
+| Back   | 200, 60, 60  |
+| Front  | 60, 60, 200  |
+| Bottom | 60, 200, 60  |
+| Top    | 200, 200, 60 |
+| Right  | 60, 200, 200 |
+| Left   | 200, 60, 200 |
+
+Wireframe edges are drawn in near-white `(230, 230, 240)` on top of the filled faces, at full per-pixel resolution.
+
+---
+
+## 7. Line Rasterisation
+
+Edges use a simple digital line walk:
 
 ```c
-static void plot(double x, double y){
-    int sx = (int)(x + W/2.0);
-    int sy = (int)(y + H/2.0);
-    if (sx >= 0 && sx < W && sy >= 0 && sy < H) screen[sy][sx] = '#';
+static void draw_line(Uint32 *pixels, int x0, int y0, int x1, int y1, Uint32 color)
+{
+    int dx = x1 - x0, dy = y1 - y0;
+    int steps = (int)(fmax(abs(dx), abs(dy)));
+    for (int i = 0; i <= steps; i++) {
+        int x = x0 + dx * i / steps;
+        int y = y0 + dy * i / steps;
+        if (in bounds) pixels[y * pitch + x] = color;
+    }
 }
 ```
 
-### 5. The Frame Buffer and Rendering Loop
+The step count equals the longer axis span so no gaps appear.
 
-The frame buffer is a flat 2D array of characters, initialised to spaces at the
-start of every frame:
+---
 
-```c
-static char screen[H][W];
-// ...
-memset(screen, ' ', sizeof(screen));
-```
+## 8. Frame Timing
 
-After all twelve edges are rasterised the terminal cursor is jumped back to the
-top-left with the ANSI escape `\033[H`, and each row is written out in one call
-so the display updates in place without flickering:
+A 40 fps cap keeps the tumble smooth:
 
 ```c
-printf("\033[H");
-for (int yy = 0; yy < H; yy++){ fwrite(screen[yy], 1, W, stdout); putchar('\n'); }
-fflush(stdout);
-```
-
-### 6. Timing and Clean Exit
-
-`usleep(40000)` pauses for 40 ms between frames, giving roughly 25 frames per
-second. The angle is incremented after each sleep:
-
-```c
-a += 0.05;
-usleep(40000);
-```
-
-A `SIGINT` handler sets the `running` flag to `0`, which exits the loop. The
-clean-up sequence re-enables the cursor and clears the screen before the process
-returns:
-
-```c
-static volatile int running = 1;
-static void stop(int s){ (void)s; running = 0; }
-// ...
-printf("\033[0m\033[?25h\033[2J\033[H");
-return 0;
+Uint32 elapsed = SDL_GetTicks() - frame_start;
+if (elapsed < 25) SDL_Delay(25 - elapsed);
 ```
 
 ---
 
-## Build
+# Build
 
 ```
-gcc cube.c -o cube -lm
+git clone <this-repo>
+cd cube
+make
 ```
 
-## Run
+Or manually:
+
+```
+gcc cube.c -o cube -lm $(sdl2-config --cflags --libs)
+```
+
+**Dependencies:** SDL2 and a C compiler (`gcc`/`clang`).
+
+Install SDL2 via Homebrew:
+
+```
+brew install sdl2
+```
+
+Or apt:
+
+```
+sudo apt install libsdl2-dev
+```
+
+---
+
+# Run
 
 ```
 ./cube
 ```
 
-## Controls
+Controls:
+- **ESC** or **Q** — quit
+- **Ctrl-C** — quit (fallback)
 
-Press **Ctrl-C** to quit.
+---
+
+# Customizing
+
+Edit constants at the top of `cube.c`:
+
+- `WIN_W`, `WIN_H` — window resolution
+- `FOV` — projection scale factor
+- Rotation speeds (`a += 0.05`, X-axis multiplier `0.7`)
+- Face colours `face_col[]` — any RGB triple
+- Edge colour `col_edge` and background `col_bg`
+
+---
+
+# Concepts Practiced
+
+- 3‑D vertex geometry and edge/face topology
+- Dual-axis rotation via 2‑D rotation matrices
+- Perspective projection with homogeneous divide
+- Painter's algorithm for hidden-surface removal
+- Barycentric triangle rasterisation
+- Digital differential analyser (DDA) line drawing
+- SDL2 surface/pixel-buffer graphics
+- Real-time animation with frame-rate capping
+
+---
+
+# Dependencies
+
+- `SDL.h` — window management and pixel buffer
+- `stdio.h` — stderr diagnostics
+- `stdlib.h` — `NULL`
+- `string.h` — `memset`
+- `math.h` — `cos`, `sin`, `fmin`, `fmax`, `fabs`
+- `signal.h` — `SIGINT` handler
